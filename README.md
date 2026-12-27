@@ -53,7 +53,35 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program's library writes each call to the first pipe and reads the reply from the second.
 The script's output, error output and exit code are the program's own.
 
-`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids` and `programs.stdout`, separated by tabs.
+`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.structured_errors`, separated by tabs.
+
+### Errors (`programs.structured_errors`)
+
+`program/run-program.tcl` runs `main.tcl`.
+When the program stops with an error that nothing catches, it sends an `error_raised` event on the calls pipe.
+Tcl's stack still goes to the error output, as `tclsh main.tcl` prints it, and the program exits with code 1.
+The event's fields are the kind, the line of `main.tcl`, the type, Tcl's message, `file`, which is `main.tcl`, and `raw`, which is the stack Tcl prints.
+
+- The kind is `syntax` for an error from Tcl's parser, such as `missing close-brace`, and `runtime` for any other error.
+- The type is the error's `-errorcode`, such as `ARITH DIVZERO` or `TCL LOOKUP COMMAND jump`, without a last word that only repeats the message.
+  It is empty when the code is `NONE`, as it is for `error "message"`.
+- After a runtime error, an `error_frame_added` event follows for each place in `main.tcl` that was running, innermost first.
+  Its fields are the line, the file and the proc, which is empty at the top level.
+
+```
+@error_raised	syntax	4		missing close-brace	file	main.tcl	raw	missing close-brace\n    while executing\n"proc walk {} {"\n    (file "main.tcl" line 4)
+```
+
+```
+@error_raised	runtime	4	ARITH DIVZERO	divide by zero	file	main.tcl	raw	divide by zero\n    while executing\n...
+@error_frame_added	4	main.tcl	steps_left
+@error_frame_added	9	main.tcl	walk
+@error_frame_added	12	main.tcl	
+```
+
+Tcl gives a line inside a proc as a line of the proc's body, so `program/report_errors.tcl` records the line where each proc is defined, with an execution trace on `proc`, and adds the two.
+Tcl reads a program one command at a time, so a syntax error appears only when Tcl reaches it, and the calls before it still happen.
+The interop layer's stop with `::exit` sends no error.
 
 To test the script, run `./bin/run-program-tests.sh`.
 It runs the program in `program-tests/maze` with a stand-in for the caller on the other end of the pipes.
