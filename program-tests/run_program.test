@@ -1,0 +1,64 @@
+#!/usr/bin/env tclsh
+package require tcltest
+namespace import ::tcltest::*
+configure -verbose {body error}
+
+set PWD [pwd] ;# expected to be in the repo root dir
+set script [file join $PWD bin run-program.sh]
+set program [file join $PWD program-tests maze]
+
+# Stands in for the caller. It runs the program, answers each call with the
+# next reply in the list, and returns the calls, the output and the exit code.
+proc run_program {replies} {
+    set dir [file tempdir]
+    set ::env(INTEROP_CALLS) [file join $dir calls]
+    set ::env(INTEROP_REPLIES) [file join $dir replies]
+    exec mkfifo $::env(INTEROP_CALLS) $::env(INTEROP_REPLIES)
+
+    set process [open |[list $::script $::program 2>@1] r]
+    set calls [open $::env(INTEROP_CALLS) r]
+    set answers [open $::env(INTEROP_REPLIES) w]
+    chan configure $answers -buffering line
+
+    set received {}
+    while {[gets $calls call] >= 0} {
+        lappend received [split $call \t]
+        set replies [lassign $replies reply]
+        catch {puts $answers $reply}
+    }
+    close $calls
+    catch {close $answers}
+
+    set output [string trim [read $process]]
+    set code 0
+    if {[catch {close $process} message options]} {
+        set code [lindex [dict get $options -errorcode] 2]
+    }
+    file delete -force $dir
+    return [list $received $output $code]
+}
+
+test calls "each call arrives with the line that made it" -body {
+    lindex [run_program {ok ok ok "ok\ttrue" ok}] 0
+} -result {{program_started 1} {move 5} {move 5} {can_move 10} {turn_left 15}}
+
+test reply "a reply's value reaches the program" -body {
+    list [lindex [run_program {ok ok ok "ok\ttrue" ok}] 1] \
+         [lindex [run_program {ok ok ok "ok\tfalse" ok}] 1]
+} -result {{The way ahead is free.} {The way ahead is blocked.}}
+
+test exit-code "the program's exit code is the script's exit code" -body {
+    lindex [run_program {ok ok ok "ok\ttrue" ok}] 2
+} -result 3
+
+test error "an error reply stops the program with exit code 1" -body {
+    run_program {ok ok "error\tYou walked into a wall."}
+} -result {{{program_started 1} {move 5} {move 5}} {} 1}
+
+test done "a done reply stops the program with exit code 0" -body {
+    run_program {ok ok ok "ok\ttrue" done}
+} -result {{{program_started 1} {move 5} {move 5} {can_move 10} {turn_left 15}} {The way ahead is free.} 0}
+
+set failed [expr {$::tcltest::numTests(Failed) > 0}]
+cleanupTests
+if {$failed} then {exit 1}
