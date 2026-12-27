@@ -9,13 +9,14 @@ set program [file join $PWD program-tests maze]
 
 # Stands in for the caller. It runs the program, answers each call with the
 # next reply in the list, and returns the calls, the output and the exit code.
-proc run_program {replies} {
+proc run_program {replies {program {}}} {
+    if {$program eq {}} {set program $::program}
     set dir [file tempdir]
     set ::env(INTEROP_CALLS) [file join $dir calls]
     set ::env(INTEROP_REPLIES) [file join $dir replies]
     exec mkfifo $::env(INTEROP_CALLS) $::env(INTEROP_REPLIES)
 
-    set process [open |[list $::script $::program 2>@1] r]
+    set process [open |[list $::script $program 2>@1] r]
     set calls [open $::env(INTEROP_CALLS) r]
     set answers [open $::env(INTEROP_REPLIES) w]
     chan configure $answers -buffering line
@@ -41,12 +42,12 @@ proc run_program {replies} {
 
 test calls "each call arrives with the line that made it" -body {
     lindex [run_program {ok ok ok "ok\ttrue" ok}] 0
-} -result {{@launched tests.results_per_test tests.task_ids programs.stdout} {program_started 1} {move 5} {move 5} {can_move 10} {turn_left 15}}
+} -result {{@launched tests.results_per_test tests.task_ids programs.stdout programs.stdout_per_line} {program_started 1} {move 5} {move 5} {can_move 10} {@stdout_written 11 {The way ahead is free.\n}} {turn_left 15}}
 
 test reply "a reply's value reaches the program" -body {
-    list [lindex [run_program {ok ok ok "ok\ttrue" ok}] 1] \
-         [lindex [run_program {ok ok ok "ok\tfalse" ok}] 1]
-} -result {{The way ahead is free.} {The way ahead is blocked.}}
+    list [lindex [run_program {ok ok ok "ok\ttrue" ok}] 0 end-1] \
+         [lindex [run_program {ok ok ok "ok\tfalse" ok}] 0 end-1]
+} -result {{@stdout_written 11 {The way ahead is free.\n}} {@stdout_written 13 {The way ahead is blocked.\n}}}
 
 test exit-code "the program's exit code is the script's exit code" -body {
     lindex [run_program {ok ok ok "ok\ttrue" ok}] 2
@@ -54,11 +55,16 @@ test exit-code "the program's exit code is the script's exit code" -body {
 
 test error "an error reply stops the program with exit code 1" -body {
     run_program {ok ok "error\tYou walked into a wall."}
-} -result {{{@launched tests.results_per_test tests.task_ids programs.stdout} {program_started 1} {move 5} {move 5}} {} 1}
+} -result {{{@launched tests.results_per_test tests.task_ids programs.stdout programs.stdout_per_line} {program_started 1} {move 5} {move 5}} {} 1}
 
 test done "a done reply stops the program with exit code 0" -body {
     run_program {ok ok ok "ok\ttrue" done}
-} -result {{{@launched tests.results_per_test tests.task_ids programs.stdout} {program_started 1} {move 5} {move 5} {can_move 10} {turn_left 15}} {The way ahead is free.} 0}
+} -result {{{@launched tests.results_per_test tests.task_ids programs.stdout programs.stdout_per_line} {program_started 1} {move 5} {move 5} {can_move 10} {@stdout_written 11 {The way ahead is free.\n}} {turn_left 15}} {} 0}
+
+test output "each print is sent with the line that printed it" -body {
+    run_program {ok ok ok} [file join $PWD program-tests output]
+} -result {{{@launched tests.results_per_test tests.task_ids programs.stdout programs.stdout_per_line} {program_started 1} {@stdout_written 8 {start\n}} {@stdout_written 4 {walking\n}} {move 5} {@stdout_written 10 {a\tb\n}} {turn_left 10} {@stdout_written 10 {c\\1}} {@stdout_written 11 {d\n}}} {to the error output
+from a subprocess} 0}
 
 set failed [expr {$::tcltest::numTests(Failed) > 0}]
 cleanupTests
