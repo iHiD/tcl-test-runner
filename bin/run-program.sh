@@ -25,8 +25,12 @@ fi
 # the pipe until it closes also reads the program's calls.
 if [ -n "${INTEROP_CALLS:-}" ]; then
     exec 9> "${INTEROP_CALLS}"
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\n' >&9
+    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\n' >&9
 fi
 
+# program/run-program.tcl runs main.tcl, and sends each line of it that runs
+# to the caller.
+program_dir="$(cd "$(dirname "${0}")/../program" && pwd)"
+
 cd "${1}"
-exec tclsh main.tcl
+exec tclsh "${program_dir}/run-program.tcl"

@@ -7,24 +7,37 @@ set PWD [pwd] ;# expected to be in the repo root dir
 set script [file join $PWD bin run-program.sh]
 set program [file join $PWD program-tests maze]
 
+set launched {@launched tests.results_per_test tests.task_ids programs.stdout programs.executed_lines}
+
 # Stands in for the caller. It runs the program, answers each call with the
-# next reply in the list, and returns the calls, the output and the exit code.
-proc run_program {replies} {
+# next reply in the list (or "ok" once they run out), and returns the calls,
+# the output and the exit code.
+# Unless keep_lines is set, the calls leave out the lines and the variables.
+proc run_program {replies {program ""} {keep_lines 0}} {
+    if {$program eq ""} {
+        set program $::program
+    }
     set dir [file tempdir]
     set ::env(INTEROP_CALLS) [file join $dir calls]
     set ::env(INTEROP_REPLIES) [file join $dir replies]
     exec mkfifo $::env(INTEROP_CALLS) $::env(INTEROP_REPLIES)
 
-    set process [open |[list $::script $::program 2>@1] r]
+    set process [open |[list $::script $program 2>@1] r]
     set calls [open $::env(INTEROP_CALLS) r]
     set answers [open $::env(INTEROP_REPLIES) w]
     chan configure $answers -buffering line
 
     set received {}
     while {[gets $calls call] >= 0} {
-        lappend received [split $call \t]
+        set fields [split $call \t]
+        if {$keep_lines || [lindex $fields 0] ni {@line_started @variable_changed @lines_stopped}} {
+            lappend received $fields
+        }
         if {[string index $call 0] eq "@"} continue
         set replies [lassign $replies reply]
+        if {$reply eq ""} {
+            set reply ok
+        }
         catch {puts $answers $reply}
     }
     close $calls
@@ -41,7 +54,7 @@ proc run_program {replies} {
 
 test calls "each call arrives with the line that made it" -body {
     lindex [run_program {ok ok ok "ok\ttrue" ok}] 0
-} -result {{@launched tests.results_per_test tests.task_ids programs.stdout} {program_started 1} {move 5} {move 5} {can_move 10} {turn_left 15}}
+} -result [list $launched {program_started 1} {move 5} {move 5} {can_move 10} {turn_left 15}]
 
 test reply "a reply's value reaches the program" -body {
     list [lindex [run_program {ok ok ok "ok\ttrue" ok}] 1] \
@@ -54,11 +67,35 @@ test exit-code "the program's exit code is the script's exit code" -body {
 
 test error "an error reply stops the program with exit code 1" -body {
     run_program {ok ok "error\tYou walked into a wall."}
-} -result {{{@launched tests.results_per_test tests.task_ids programs.stdout} {program_started 1} {move 5} {move 5}} {} 1}
+} -result [list [list $launched {program_started 1} {move 5} {move 5}] {} 1]
 
 test done "a done reply stops the program with exit code 0" -body {
     run_program {ok ok ok "ok\ttrue" done}
-} -result {{{@launched tests.results_per_test tests.task_ids programs.stdout} {program_started 1} {move 5} {move 5} {can_move 10} {turn_left 15}} {The way ahead is free.} 0}
+} -result [list [list $launched {program_started 1} {move 5} {move 5} {can_move 10} {turn_left 15}] {The way ahead is free.} 0]
+
+test lines "each line is sent before it runs, with the variables it changed" -body {
+    lindex [run_program {} [file join $PWD program-tests trace] 1] 0
+} -result [list $launched \
+    {@line_started 1} {program_started 1} {@line_started 3} {@line_started 10} {@line_started 14} \
+    {@line_started 11} {@variable_changed 11 n 2} {@variable_changed 14 total 3} \
+    {@line_started 15} {@line_started 4} {@variable_changed 4 steps 3} {@variable_changed 4 step 1} \
+    {@line_started 5} {move 5} {@line_started 4} {@variable_changed 4 step 2} \
+    {@line_started 5} {move 5} {@line_started 4} {@variable_changed 4 step 3} \
+    {@line_started 5} {move 5} {@line_started 4} {@variable_changed 4 step 4} \
+    {@line_started 7} {@variable_changed 7 walked 6} {@line_started 16} {turn_left 16} \
+    {@line_started 17} {@variable_changed 17 name {a\tb}}]
+
+test lines-limit "lines stop being sent after 10,000" -body {
+    set calls [lindex [run_program {} [file join $PWD program-tests trace-limit] 1] 0]
+    list [llength [lsearch -all -index 0 $calls @line_started]] [lrange $calls end-1 end]
+} -result {10000 {{@lines_stopped 5} {turn_left 7}}}
+
+test error-output "an error's stack is the one tclsh prints for main.tcl" -body {
+    lindex [run_program {} [file join $PWD program-tests trace-error]] 1
+} -result {can't read "missing": no such variable
+    while executing
+"set x $missing"
+    (file "main.tcl" line 3)}
 
 set failed [expr {$::tcltest::numTests(Failed) > 0}]
 cleanupTests
