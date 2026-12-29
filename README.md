@@ -53,7 +53,7 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program's library writes each call to the first pipe and reads the reply from the second.
 The script's output, error output and exit code are the program's own.
 
-`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout`, `programs.executed_lines` and `programs.stdout_per_line`, separated by tabs.
+`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout`, `programs.executed_lines`, `programs.stdout_per_line` and `programs.structured_errors`, separated by tabs.
 
 While the program runs, the runner sends each line of `main.tcl` before it runs, as `@line_started` and the line.
 After each command, the runner sends each variable the command changed, as `@variable_changed`, the line, the name and the value, cut to 100 characters.
@@ -62,10 +62,37 @@ The variables are those of the proc that is running, or the globals the program 
 A proc's parameters are sent with the changes made by its first line.
 Several commands on one line, such as `set total [next_count 2]`, are one run of the line.
 After 10,000 lines the runner sends `@lines_stopped` and the line, and the program carries on without being traced.
-`program/run-program.tcl` sources `program/trace_lines.tcl` and then `main.tcl`.
+`program/run-program.tcl` sources `program/stdout_per_line.tcl`, `program/trace_lines.tcl` and `program/report_errors.tcl`, and then `main.tcl`.
 The tracer uses `trace add execution source {enterstep leavestep}`, and `info frame` for each command's line.
 Stepping through the world's library made a traced run about five times slower, so once `interop.tcl` is loaded, the tracer moves the `::Interop` procs into an interpreter of their own, where nothing is traced.
 If the program stops with an error, the wrapper prints the same stack as `tclsh main.tcl` and exits with 1.
+### Errors (`programs.structured_errors`)
+
+`program/run-program.tcl` runs `main.tcl`.
+When the program stops with an error that nothing catches, it sends an `error_raised` event on the calls pipe.
+Tcl's stack still goes to the error output, as `tclsh main.tcl` prints it, and the program exits with code 1.
+The event's fields are the kind, the line of `main.tcl`, the type, Tcl's message, `file`, which is `main.tcl`, and `raw`, which is the stack Tcl prints.
+
+- The kind is `syntax` for an error from Tcl's parser, such as `missing close-brace`, and `runtime` for any other error.
+- The type is the error's `-errorcode`, such as `ARITH DIVZERO` or `TCL LOOKUP COMMAND jump`, without a last word that only repeats the message.
+  It is empty when the code is `NONE`, as it is for `error "message"`.
+- After a runtime error, an `error_frame_added` event follows for each place in `main.tcl` that was running, innermost first.
+  Its fields are the line, the file and the proc, which is empty at the top level.
+
+```
+@error_raised	syntax	4		missing close-brace	file	main.tcl	raw	missing close-brace\n    while executing\n"proc walk {} {"\n    (file "main.tcl" line 4)
+```
+
+```
+@error_raised	runtime	4	ARITH DIVZERO	divide by zero	file	main.tcl	raw	divide by zero\n    while executing\n...
+@error_frame_added	4	main.tcl	steps_left
+@error_frame_added	9	main.tcl	walk
+@error_frame_added	12	main.tcl	
+```
+
+Tcl gives a line inside a proc as a line of the proc's body, so `program/report_errors.tcl` records the line where each proc is defined, with an execution trace on `proc`, and adds the two.
+Tcl reads a program one command at a time, so a syntax error appears only when Tcl reaches it, and the calls before it still happen.
+The interop layer's stop with `::exit` sends no error.
 
 To test the script, run `./bin/run-program-tests.sh`.
 
@@ -85,7 +112,6 @@ turn_left	10
 @stdout_written	10	c\\1
 ```
 
-`bin/run-program.sh` runs `program/run-program.tcl`, which sources `program/stdout_per_line.tcl` and then `main.tcl`.
 `program/stdout_per_line.tcl` puts its own `puts` in place, which sends a print to `stdout` and passes any other channel's on.
 It finds the line with `info frame`.
 An uncaught error's stack is printed as `tclsh main.tcl` prints it.

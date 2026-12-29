@@ -25,11 +25,11 @@ fi
 # the pipe until it closes also reads the program's calls.
 if [ -n "${INTEROP_CALLS:-}" ]; then
     exec 9> "${INTEROP_CALLS}"
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\tprograms.stdout_per_line\n' >&9
+    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\tprograms.stdout_per_line\tprograms.structured_errors\n' >&9
 fi
 
-# program/run-program.tcl runs main.tcl, and sends each print, and each line
-# of it that runs, to the caller.
+# program/run-program.tcl runs main.tcl, and sends each print, each line of it
+# that runs, and its error if it stops with one, to the caller.
 program_dir="$(cd "$(dirname "${0}")/../program" && pwd)"
 
 cd "${1}"

@@ -14,8 +14,12 @@ namespace eval ::TraceLines {
     # variables as they were when it last looked.
     variable scopes [dict create]
     variable last_level -1
-    # The variables Tcl itself sets, such as argv and env.
-    variable builtins [info globals]
+    # The variables Tcl itself sets, such as argv and env, and the two it sets
+    # when an error stops the program.
+    variable builtins [concat [info globals] errorCode errorInfo]
+    # Tcl steps into an alias, such as the puts of stdout_per_line.tcl, twice
+    # with the same frame, and that is one run of the command.
+    variable last_enter {}
 }
 
 proc ::TraceLines::record {name args} {
@@ -112,14 +116,21 @@ proc ::TraceLines::stop {line} {
 # commands those run in turn. The frame below this one is the command's.
 proc ::TraceLines::step {args} {
     variable ENTRY_FILE
+    variable last_enter
     set frame [info frame -2]
     if {[dict get $frame type] ne "source" || [file tail [dict get $frame file]] ne $ENTRY_FILE} {
         return
     }
     set level [expr {[info level] - 1}]
     if {[lindex $args end] eq "enterstep"} {
-        enter $level [dict get $frame line] [dict get $frame cmd]
+        set key [list $level [dict get $frame line] [dict get $frame cmd]]
+        if {$key eq $last_enter} {
+            return
+        }
+        set last_enter $key
+        enter {*}$key
     } else {
+        set last_enter {}
         leave $level
     }
 }

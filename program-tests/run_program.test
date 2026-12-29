@@ -7,7 +7,7 @@ set PWD [pwd] ;# expected to be in the repo root dir
 set script [file join $PWD bin run-program.sh]
 set program [file join $PWD program-tests maze]
 
-set launched {@launched tests.results_per_test tests.task_ids programs.stdout programs.executed_lines programs.stdout_per_line}
+set launched {@launched tests.results_per_test tests.task_ids programs.stdout programs.executed_lines programs.stdout_per_line programs.structured_errors}
 
 # Stands in for the caller. It runs the program, answers each call with the
 # next reply in the list (or "ok" once they run out), and returns the calls,
@@ -101,6 +101,24 @@ test output "each print is sent with the line that printed it" -body {
     run_program {ok ok ok} [file join $PWD program-tests output]
 } -result [list [list $launched {program_started 1} {@stdout_written 8 {start\n}} {@stdout_written 4 {walking\n}} {move 5} {@stdout_written 10 {a\tb\n}} {turn_left 10} {@stdout_written 10 {c\\1}} {@stdout_written 11 {d\n}}] {to the error output
 from a subprocess} 0]
+
+test syntax-error "a syntax error is sent with the line where the unfinished command starts" -body {
+    lassign [run_program {ok ok} [file join $PWD program-tests syntax-error]] calls output code
+    set error [lindex $calls 3]
+    list [lrange $calls 0 2] [lrange $error 0 6] [lindex $error 7] [string match "missing close-brace*" [lindex $error 8]] $code
+} -result [list [list $launched {program_started 1} {move 3}] {@error_raised syntax 4 {} {missing close-brace} file main.tcl} raw 1 1]
+
+test exception "an error is sent with its type and the places in main.tcl that led to it" -body {
+    lassign [run_program {ok ok "ok\ttrue"} [file join $PWD program-tests exception]] calls output code
+    set error [lindex $calls 4]
+    list [lrange $calls 0 3] [lrange $error 0 6] [lindex $error 7] [lrange $calls 5 end] [string match "divide by zero\n*" $output] $code
+} -result [list [list $launched {program_started 1} {move 8} {can_move 9}] {@error_raised runtime 4 {ARITH DIVZERO} {divide by zero} file main.tcl} raw {{@error_frame_added 4 main.tcl steps_left} {@error_frame_added 10 main.tcl walk} {@error_frame_added 14 main.tcl {}}} 1 1]
+
+test no-error "a failed call and an exit send no error" -body {
+    lmap call [concat [lindex [run_program {ok ok "error\tYou walked into a wall."}] 0] [lindex [run_program {ok ok ok "ok\ttrue" ok}] 0]] {
+        expr {[string match @error* [lindex $call 0]] ? $call : [continue]}
+    }
+} -result {}
 
 set failed [expr {$::tcltest::numTests(Failed) > 0}]
 cleanupTests
