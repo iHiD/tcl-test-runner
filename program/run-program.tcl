@@ -1,6 +1,7 @@
-# Runs main.tcl from the current folder, with each line it runs sent to the
-# caller by trace_lines.tcl.
+# Runs main.tcl from the current folder, with each print sent to the caller by
+# stdout_per_line.tcl, and each line it runs sent by trace_lines.tcl.
 
+source [file join [file dirname [info script]] stdout_per_line.tcl]
 source [file join [file dirname [info script]] trace_lines.tcl]
 
 # tclsh would print an uncaught error's stack and exit with 1. This does the

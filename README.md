@@ -53,7 +53,7 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program's library writes each call to the first pipe and reads the reply from the second.
 The script's output, error output and exit code are the program's own.
 
-`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.executed_lines`, separated by tabs.
+`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout`, `programs.executed_lines` and `programs.stdout_per_line`, separated by tabs.
 
 While the program runs, the runner sends each line of `main.tcl` before it runs, as `@line_started` and the line.
 After each command, the runner sends each variable the command changed, as `@variable_changed`, the line, the name and the value, cut to 100 characters.
@@ -68,6 +68,28 @@ Stepping through the world's library made a traced run about five times slower, 
 If the program stops with an error, the wrapper prints the same stack as `tclsh main.tcl` and exits with 1.
 
 To test the script, run `./bin/run-program-tests.sh`.
+
+### Output (`programs.stdout_per_line`)
+
+Each `puts` and `chan puts` to `stdout` reaches the caller as a `stdout_written` event on the calls pipe, in order with the world's calls.
+The event's fields are the line of `main.tcl` that printed and the text.
+A print from inside a proc names the line in the proc, and a print from another file names the line in `main.tcl` that led there.
+The text goes to the pipe in place of the program's output.
+
+```
+@stdout_written	8	start\n
+@stdout_written	4	walking\n
+move	5
+@stdout_written	10	a\tb\n
+turn_left	10
+@stdout_written	10	c\\1
+```
+
+`bin/run-program.sh` runs `program/run-program.tcl`, which sources `program/stdout_per_line.tcl` and then `main.tcl`.
+`program/stdout_per_line.tcl` puts its own `puts` in place, which sends a print to `stdout` and passes any other channel's on.
+It finds the line with `info frame`.
+An uncaught error's stack is printed as `tclsh main.tcl` prints it.
+A subprocess's output, such as from `exec ... >@ stdout`, still goes to the program's output.
 It runs the program in `program-tests/maze` with a stand-in for the caller on the other end of the pipes.
 `bin/run-tests-in-docker.sh` runs these tests after the golden tests.
 
