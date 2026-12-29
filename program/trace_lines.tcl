@@ -125,3 +125,45 @@ proc ::TraceLines::step {args} {
 }
 
 trace add execution ::source {enterstep leavestep} ::TraceLines::step
+
+# Tcl also steps through every command of the world's library, which costs
+# far more than the program itself: each call sends a message and walks the
+# stack to find its line. Once interop.tcl is loaded, its procs move into an
+# interpreter of their own, where nothing is traced. Their info and exit are
+# this interpreter's, so the line they find for a call is still main.tcl's.
+proc ::TraceLines::isolate_interop {command code result op} {
+    if {$code != 0 || [file tail [lindex $command end]] ne "interop.tcl"
+            || ![namespace exists ::Interop]} {
+        return
+    }
+    set child [interp create]
+    $child eval {namespace eval ::Interop {}}
+    foreach name [info vars ::Interop::*] {
+        if {[array exists $name]} {
+            continue
+        }
+        set value [set $name]
+        if {$value in [chan names]} {
+            interp share {} $value $child
+        }
+        $child eval [list set $name $value]
+    }
+    foreach command {info exit} {
+        $child hide $command
+        $child alias $command $command
+    }
+    foreach name [info procs ::Interop::*] {
+        set params {}
+        foreach param [info args $name] {
+            if {[info default $name $param default]} {
+                lappend params [list $param $default]
+            } else {
+                lappend params $param
+            }
+        }
+        $child eval [list proc $name $params [info body $name]]
+        rename $name {}
+        interp alias {} $name $child $name
+    }
+}
+trace add execution ::source leave ::TraceLines::isolate_interop

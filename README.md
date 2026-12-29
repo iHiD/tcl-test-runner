@@ -64,6 +64,7 @@ Several commands on one line, such as `set total [next_count 2]`, are one run of
 After 10,000 lines the runner sends `@lines_stopped` and the line, and the program carries on without being traced.
 `program/run-program.tcl` sources `program/trace_lines.tcl` and then `main.tcl`.
 The tracer uses `trace add execution source {enterstep leavestep}`, and `info frame` for each command's line.
+Stepping through the world's library made a traced run about five times slower, so once `interop.tcl` is loaded, the tracer moves the `::Interop` procs into an interpreter of their own, where nothing is traced.
 If the program stops with an error, the wrapper prints the same stack as `tclsh main.tcl` and exits with 1.
 
 To test the script, run `./bin/run-program-tests.sh`.
