@@ -53,7 +53,19 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program's library writes each call to the first pipe and reads the reply from the second.
 The script's output, error output and exit code are the program's own.
 
-`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids` and `programs.stdout`, separated by tabs.
+`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.executed_lines`, separated by tabs.
+
+While the program runs, the runner sends each line of `main.tcl` before it runs, as `@line_started` and the line.
+After each command, the runner sends each variable the command changed, as `@variable_changed`, the line, the name and the value, cut to 100 characters.
+An array's value is its `array get` list.
+The variables are those of the proc that is running, or the globals the program has set.
+A proc's parameters are sent with the changes made by its first line.
+Several commands on one line, such as `set total [next_count 2]`, are one run of the line.
+After 10,000 lines the runner sends `@lines_stopped` and the line, and the program carries on without being traced.
+`program/run-program.tcl` sources `program/trace_lines.tcl` and then `main.tcl`.
+The tracer uses `trace add execution source {enterstep leavestep}`, and `info frame` for each command's line.
+Stepping through the world's library made a traced run about five times slower, so once `interop.tcl` is loaded, the tracer moves the `::Interop` procs into an interpreter of their own, where nothing is traced.
+If the program stops with an error, the wrapper prints the same stack as `tclsh main.tcl` and exits with 1.
 
 To test the script, run `./bin/run-program-tests.sh`.
 It runs the program in `program-tests/maze` with a stand-in for the caller on the other end of the pipes.
